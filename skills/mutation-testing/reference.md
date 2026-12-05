@@ -1,6 +1,6 @@
 # gooze reference
 
-Verified against gooze v1.6.1 (features newer than v1.4.2 are marked with their release). Full docs: <https://gooze.dev/docs>.
+Verified against gooze v1.8.0 (features newer than v1.4.2 are marked with their release). Full docs: <https://gooze.dev/docs>.
 
 ## Mutagens
 
@@ -44,7 +44,7 @@ names a release accepts under `--mutagens`.
 | `gooze config schema` | the JSON Schema of `gooze.yaml`, for editors (v1.4.2+) |
 | `gooze version` | print the version (`gooze --version` too, v1.4.2+) |
 
-Installed as a Go tool (`go get -tool gooze.dev/pkg/gooze@v1.6.1`, which
+Installed as a Go tool (`go get -tool gooze.dev/pkg/gooze@v1.8.0`, which
 adds a `tool` line to `go.mod`), every command runs as `go tool gooze ...`
 at the version `go.mod` pins. That raises the module's `go` line to gooze's
 (1.27.3) and adds its dependencies (about 55) as indirect requires.
@@ -62,9 +62,13 @@ There is no `gooze list` or top-level `gooze view`. <!-- lint-ignore: names comm
 | `--mutation-memory MIB` | memory the tests of one mutant may hold, all their processes together; over it they are killed and the mutant is `timeout` (`0`, the default, is no limit; Linux only; key `run.mutation_memory`, v1.6.1+) |
 | `--mutation-disk MIB` | disk space the tests of one mutant may take in their temp and build directories; over it they are killed and the mutant is `timeout` (`0`, the default, is no limit; key `run.mutation_disk`, v1.6.1+) |
 | `--coverage-profile FILE` | Go coverage profile; mutations on uncovered lines become `not_covered` without running tests |
+| `--coverage-conditions` | with `--coverage-profile`, a condition's mutants are also `not_covered` when the code it guards never ran (on by default; `--coverage-conditions=false` turns it off; key `run.coverage_conditions`, v1.8.0+) |
 | `--diff REF` | only lines changed since the merge base of `REF` and HEAD (needs git), plus every line of `x.go` when `x_test.go` changed |
 | `--run REGEX` | only functions matching, as for `go test -run` (`Name`, `Type.Name`); not with `--shard` |
 | `--mutagens LIST` | only these mutagens, comma-separated |
+| `--diff-tests MODE` | with `--diff`, what a changed `x_test.go` puts in scope: `file` (default, all of `x.go`), `unchanged` (all of `x.go` only when it has no changed lines of its own), `off` (changed lines only) (key `run.diff_tests`, v1.8.0+) |
+| `--arid` | leave arid code out of the mutants: logging, flag definitions, metrics and tracing calls, timeout and sleep durations, and an `if` whose branches only run such calls (key `arid.enabled`; `arid.rules`, `arid.calls`; v1.8.0+) |
+| `--ignored` | list the mutants that `//gooze:ignore` directives or `--arid` leave out, with their reason, then count them by reason and mutagen; runs no tests (v1.8.0+) |
 | `--test-flags FLAGS` | extra `go test` flags for every mutant's tests, repeatable or space-separated, values after `=` (e.g. `--test-flags "-short -tags=integration"`; key `run.test_flags`, v1.5.0+) |
 | `--workspace MODE` | how mutants are built: `overlay` (default) or `deep-copy`; see [killing-survivors.md](killing-survivors.md#tests-that-dont-see-the-mutant) |
 
@@ -147,7 +151,7 @@ a file holding partial results is re-tested in full by the next full run. `run/`
 
 `output`, `no_cache`, `no_update_check`, `paths.exclude`, `run.parallel`,
 `run.mutation_timeout`, `run.mutation_memory`, `run.mutation_disk`, `run.coverage_profile`, `run.diff`, `run.mutagens`,
-`run.workspace`, `run.fail_fast`, `run.go_cache`, `run.go_cache_size`,
+`run.workspace`, `run.fail_fast`, `run.diff_tests`, `run.coverage_conditions`, `arid.enabled`, `arid.rules`, `arid.calls`, `report.max_per_file`, `run.go_cache`, `run.go_cache_size`,
 `run.go_cache_prewarm`, `mutagen.comparison.enum_bounds`, `threshold.total`,
 `threshold.average`, `threshold.file`, `threshold.max_survivors`,
 `threshold.diff.total`, `threshold.diff.average`, `threshold.diff.file`,
@@ -159,6 +163,16 @@ a file holding partial results is re-tested in full by the next full run. `run/`
 lists every key with its effective value, source and env var; `gooze config
 schema` prints the JSON Schema for editors.
 
+- **v1.8.0+**: `arid.enabled`, `arid.rules`, `arid.calls`, `run.diff_tests`,
+  `run.coverage_conditions` (see the run flags) and `report.max_per_file`
+  (`report view`/`merge --max-per-file N` lists the survivors of at most N
+  lines per file). A mutant's tests run with `-failfast`, and a killed
+  mutant records the test that killed it (`killed_by`, shown by `report view
+  --all`). Mutants a built-in rule holds for equivalent get the status
+  `equivalent` and stay out of the score. `//gooze:ignore ... reason=<why>`
+  gives the reason (`equivalent`, `not-useful`, `deferred`,
+  `tested-elsewhere`, or free text). With a coverage profile, scores can drop:
+  conditions whose guarded code never ran are now `not_covered`.
 - **v1.6.1+**: `run.mutation_memory` and `run.mutation_disk` (MiB, `0` = no
   limit, the default) kill the tests of a mutant that take too much memory
   (Linux only) or disk space. Each limit is for one mutant, so `run.parallel`
