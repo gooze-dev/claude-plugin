@@ -44,7 +44,7 @@ names a release accepts under `--mutagens`.
 | `gooze config schema` | the JSON Schema of `gooze.yaml`, for editors (v1.4.2+) |
 | `gooze version` | print the version (`gooze --version` too, v1.4.2+) |
 
-Installed as a Go tool (`go get -tool gooze.dev/pkg/gooze@v1.6.1`, which
+Installed as a Go tool (`go get -tool gooze.dev/pkg/gooze@v1.9.0`, which
 adds a `tool` line to `go.mod`), every command runs as `go tool gooze ...`
 at the version `go.mod` pins. That raises the module's `go` line to gooze's
 (1.27.3) and adds its dependencies (about 55) as indirect requires.
