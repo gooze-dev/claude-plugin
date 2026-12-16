@@ -43,7 +43,7 @@ complexity. Check both before a run and tell the user what you find.
    it's missing: `go install gooze.dev/pkg/gooze@latest`. For diagnostics after each edit, the
    `goozels` binary is optional: `go install gooze.dev/pkg/goozels/cmd/goozels@latest`.
    **Keep them up to date.** gooze and goozels print a line like
-   `gooze v1.6.1 is available (you have v1.3.0). Update: go install …@latest`
+   `gooze v1.9.0 is available (you have v1.3.0). Update: go install …@latest`
    on stderr, and the session check reports the same at startup. When you see
    one, tell the user and offer that command, but run it only if they agree:
    it changes their installed tools. After a gooze update, offer `/gooze:init`
@@ -55,9 +55,11 @@ complexity. Check both before a run and tell the user what you find.
 2. **Scope the run** to the package being worked on, not `./...`, unless asked:
    `gooze run --estimate ./internal/foo/...` previews files and mutation counts.
 3. **Run in parallel:** `gooze run -p $(nproc) --coverage-profile coverage.out ./internal/foo/...`.
-   Each mutant compiles and tests the package, so a serial run of a few hundred
+   Each mutant runs the package's tests, so a serial run of a few hundred
    mutants takes many minutes; `-p` with one worker per core cuts that roughly
-   by the core count. Reports go to `.gooze-reports/`. Runs are incremental:
+   by the core count. gooze v1.9.0+ already defaults to one worker per CPU Go
+   may use (`run.parallel: auto`), so leave `-p` out there unless you need to
+   cap it. Reports go to `.gooze-reports/`. Runs are incremental:
    unchanged files are skipped and their earlier results still count in the
    score. `--no-cache` re-tests everything (there is no `--force`).
    Working on one function, a few mutagens, or a branch's changes? Use a
@@ -103,7 +105,10 @@ complexity. Check both before a run and tell the user what you find.
    fixed, or equivalent with a reason); don't chase a 100% score.
 6. **Rerun gooze** on the same package (same flags, without `--no-cache`) and
    confirm the survivor is gone and the score went up. A new test doesn't
-   change the score until gooze runs again.
+   change the score until gooze runs again. gooze v1.9.0+ prints the
+   comparison itself, e.g. `Since the stored results: 1 survivor killed, 9
+   still alive, 0 newly surviving.` then `Killed: calc.go:28 (numbers).`; a
+   non-zero "newly surviving" means a change let a killed mutant through.
 7. **Verify a reported score before repeating it.** A score from someone
    else (a subagent, a summary, an earlier run, a CI log of another commit)
    is a claim, not a result: false "100%" reports have come from runs on an
@@ -126,6 +131,11 @@ complexity. Check both before a run and tell the user what you find.
   stderr lists each package with the end of its `go test` output. Make
   `go test` pass for those packages first (a real failure, a flaky test, a
   missing service), then rerun. Don't add ignores or excludes to get past it.
+  For a test you suspect is flaky, gooze v1.9.0+ can confirm it:
+  `run.baseline_runs: 3` runs each package's tests three times first, and a
+  test that fails in only some runs is named as flaky. Report it and suggest
+  fixing it; `run.flaky: skip` (tests the mutants with the flaky tests
+  skipped, so more may survive) is the user's call, not a default.
 - **4** git/diff error (`--diff` without a repo or with an unknown ref),
   **6** no reports yet (run `gooze run` first), **1** unexpected failure
   (read the message), **130** interrupted.
@@ -191,13 +201,25 @@ Don't:
 - Use `--mutagens` to hide survivors you'd rather not fix. Only equivalent
   mutants get a `//gooze:ignore`, with a reason.
 - Expect `--run` to make each mutant faster: the package's whole test suite
-  still runs per mutant. It only cuts the number of mutants.
+  still runs per mutant. It only cuts the number of mutants. To run fewer
+  tests per mutant, gooze v1.9.0+ has `run.test_selection: covering`
+  (`GOOZE_RUN_TEST_SELECTION=covering` for one run): only the tests that
+  cover a mutant's line run. It assumes no test depends on what another
+  leaves behind; if survivors appear that `package` kills, drop it.
 - Combine `--run` with `--shard` (gooze rejects it), or use `--run` or
   `--mutagens` in CI.
 - Push a narrowed run as a registry baseline (`gooze report push`). Baselines
   come from full runs on the default branch.
 
 ## When a mutant can't be killed
+
+**Pseudo-tested functions** (gooze v1.9.0+): `gooze run --mutagens body
+./internal/foo` replaces each function's body with a fixed one; after
+`gooze report merge`, `gooze report view` lists `Pseudo-tested functions (N):
+every body mutant survived`. Tests call such a function but assert nothing it
+does: report each as one finding (the function, the tests that reach it, the
+assertion they lack) before its single survivors. `--stats` adds the
+`Weakest functions` by score, a good order to work in.
 
 Some mutants are *equivalent*: the change doesn't alter behaviour (e.g. `i < len`
 vs `i != len` in a loop that only ever increments by one). Don't write a test
@@ -216,7 +238,11 @@ A mutant that times out is usually an infinite loop, not an equivalent: see
 [troubleshooting-performance.md](troubleshooting-performance.md#fighting-infinite-loop-mutants).
 
 `//gooze:ignore` with names (comma or space separated) skips those mutagens;
-with no names it skips all of them. A directive covers **every** mutant of that
+with no names it skips all of them. gooze v1.8.0+ takes a reason after the
+names, `//gooze:ignore comparison reason=equivalent` (known reasons:
+`equivalent`, `not-useful`, `deferred`, `tested-elsewhere`), and
+`gooze run --ignored ./...` lists every ignored mutant by reason without
+running tests: use it to review ignores. A directive covers **every** mutant of that
 mutagen on its line, including killable ones, so first kill those with tests,
 and put the reason in a comment starting `Equivalent:` on the line above. Ignore only mutants that
 cannot change behaviour, never code that is merely hard to test (`main`,
@@ -224,8 +250,9 @@ stdin, real network): leave those as honest survivors. Ask before adding
 ignores in bulk.
 
 gooze skips many equivalents itself (since v1.4.0 also the loop above, when
-its bound is a literal or the `len` of a variable never written), so don't
-add ignores for those; see
+its bound is a literal or the `len` of a variable never written; since v1.8.0
+they show as status `equivalent` with the rule's name, out of the score), so
+don't add ignores for those; see
 [killing-survivors.md](killing-survivors.md#equivalents-gooze-skips-itself)
 for the list per release. After a gooze upgrade, an ignore on such a line
 may be redundant.

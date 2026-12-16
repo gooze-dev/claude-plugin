@@ -42,7 +42,10 @@ each with a comment, and refuses to overwrite an existing file. In v1.6.1+ it
 writes `run.mutation_memory: 1024` and `run.mutation_disk: 1024` (MiB) instead
 of their default, no limit; if the file exists and gooze is v1.6.1+, offer to
 add these two keys under `run:`, so a mutant that allocates or writes without
-end is killed before it takes the machine down. It ignores
+end is killed before it takes the machine down. If the file exists, gooze is
+v1.9.0+ and it sets `run.parallel: 1` (what older `gooze config init` wrote),
+say v1.9.0 defaults to `auto` (one worker per CPU Go may use) and offer to
+change it, unless a comment says why it is 1. `gooze config init` ignores
 flags such as `-x`, so to exclude directories the repo actually has (mocks,
 generated code), offer to set `paths.exclude` in the written file afterwards,
 e.g. `exclude: ['mocks/', '_gen\.go$']`.

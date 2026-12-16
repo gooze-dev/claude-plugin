@@ -124,6 +124,11 @@ overlay speed back.
 | `branch` | `if err != nil {` → `if false {`, block removed | take both sides of the condition and assert each side's effect |
 | `statement` | `cache[k] = v` (line removed) | assert the effect of that statement (the value stored, the call made, the message sent) |
 | `loop` | `i < n` → `i <= n`, body or `break` removed | assert the result at the loop's bounds: zero, one and several iterations, and the early exit |
+| `return` (v1.9.0+) | `return lo` → `return 0`, `return err` → `return nil` | assert every returned value, including the error on the failure path |
+| `strings` (v1.9.0+) | `"hi " + s` → `"" + s`, `s == ""` → `s == "gooze"` | assert the exact string, and the empty-string case where `""` is compared |
+| `concurrency` (v1.9.0+) | `c.mu.Lock()` / `c.mu.Unlock()` removed | a concurrent test that fails without the lock, run under `-race` (`--test-flags=-race`) or with an exact final count |
+| `call` (v1.9.0+) | two same-typed arguments swapped, an argument or result zeroed | use arguments that differ, and assert what the callee did with each |
+| `body` (v1.9.0+) | the whole function body replaced | assert the function's result or effect at all; see pseudo-tested functions in [SKILL.md](SKILL.md) |
 
 Mutations that need a `not_covered` fix first: no test runs the line, so add
 a test that executes it at all, then check the assertions above.
@@ -169,7 +174,9 @@ A new test must first pass on the real code (`go test -run 'TestName' ./pkg`),
 then kill the mutant. Don't edit production code to watch it fail: gooze
 builds each mutant without touching the project's files. Re-run gooze on just that function
 (`gooze run --run '^Func$' ./pkg`, if `gooze run --help` lists `--run`, else
-the package) and check the survivor is gone. If it still survives, the test
+the package) and check the survivor is gone. gooze v1.8.0+ names the test
+that killed it (`killed by TestName` in the run log and
+`gooze report view --all`): check it is the test you wrote. If it still survives, the test
 doesn't observe the change: revisit the tables above.
 
 ## Equivalent mutants: kill, rewrite, then ignore
@@ -199,7 +206,8 @@ of that mutagen on the line. Work through these in order:
      once.
 3. **Only then ignore it, narrowly:** `//gooze:ignore <mutagen>` on that line,
    with a comment above starting `Equivalent:` that says why no input can
-   tell the difference.
+   tell the difference. On gooze v1.8.0+ add `reason=equivalent` after the
+   mutagen, so `gooze run --ignored` can list it.
 
 **Code that only saves work** (a cache, a memo, a fast path, an early
 return that skips recomputation) gives the same result either way, so its
@@ -215,6 +223,9 @@ mutants that disable or break the cache, and needs no ignore.
 ## Equivalents gooze skips itself
 
 Newer gooze doesn't generate these, so they never need a test or an ignore.
+Since v1.8.0 they appear with status `equivalent` and the rule's name
+(`counting-loop`, `ignored-result`, `map-size-hint`, `enum-bound`,
+`minimum-operand`, `strconv-bit-size`, `half-rotation`), outside the score.
 On an older gooze, suggest the upgrade before adding ignores for them:
 
 - **v1.2.0+**: comparing a string with `""`, or a `len`/`cap` with `0`.
