@@ -90,9 +90,11 @@ Suggest the smallest useful change first, then mention the optional upgrades:
 Explain the cost honestly: every mutant runs that package's tests, so a full
 `./...` run can take many minutes to hours. Mitigations: scope paths, exclude
 generated code/mocks with `-x`, `-p N` workers, the incremental cache, sharding,
-`--mutation-timeout` for slow suites. Gooze re-tests a file only if it, its
-`_test.go` file, or the mutators changed, so with a cached baseline a PR run is
-usually small. The cache does not see cross-file test dependencies; a nightly
+`--mutation-timeout` for slow suites (v1.9.0+ derives each package's timeout
+from its baseline, `run.timeout_factor`, so leave it at its default there).
+Gooze re-tests a file only if it, its `_test.go` file, or the mutators changed
+(v1.8.0+ also another source file of its package), so with a cached baseline
+a PR run is usually small. The cache does not see cross-file test dependencies; a nightly
 `--no-cache` run on the default branch refreshes it.
 
 ## Install line (all targets)
@@ -121,10 +123,19 @@ GOTOOLCHAIN=auto go install gooze.dev/pkg/gooze@v1.9.0
 
 ## gooze commands you may use
 
-`gooze run [paths...]` (default `./...`) with `-p N`, `-s INDEX/TOTAL`
+`gooze run [paths...]` (default `./...`) with `-p N` (v1.9.0+ defaults to
+`auto`, Go's `GOMAXPROCS`; set it to share a machine between shards), `-s INDEX/TOTAL`
 (0-based, `0 <= INDEX < TOTAL`; writes `.gooze-reports/shard_INDEX/`),
 `--estimate`, `--mutation-timeout SEC` (default 120), `--coverage-profile FILE`,
-`-x REGEX` (repeatable), `-o DIR` (default `.gooze-reports`), `--no-cache`.
+`-x REGEX` (repeatable), `-o DIR` (default `.gooze-reports`), `--no-cache`,
+and for `--diff` runs (v1.8.0+) `--diff-tests file|unchanged|off`.
+Keys worth a CI job, if the pinned gooze's `gooze config show` lists them
+(v1.9.0+): `run.timeout_retries: 1` against timeouts from a loaded runner,
+`run.baseline_runs` with `run.flaky` for flaky tests, and
+`run.diff_coverage: true` to skip mutants on lines no test runs in a `--diff`
+run (they are `not_covered`, which `threshold.max_survivors` doesn't count, so
+gate those runs on a score too). `--test-flags` and `GOFLAGS` must not hold
+`-cover`, `-coverpkg`, `-coverprofile` or `-covermode`: v1.9.0+ exits 2.
 `gooze report view` (prints `Mutation score: NN.NN% (…)` last; v1.2.0 adds the breakdown in parentheses),
 `gooze report merge` (combines `shard_*`), `gooze report push <ref>` /
 `gooze report pull <ref>` (OCI registry; auth via `GOOZE_REGISTRY_USERNAME` /
@@ -137,7 +148,8 @@ take `--threshold-diff-total`, `--threshold-diff-average` and
 `--threshold-diff-file` (see below).
 `gooze report view --format text|github|gitlab|sarif|codeclimate` (config
 `report.format`, env `GOOZE_REPORT_FORMAT`) writes survivors as GitHub
-annotations before the summary, or instead of it as a SARIF 2.1.0 log or a
+annotations before the summary (`--max-per-file N`, v1.8.0+, caps the lines
+listed per file), or instead of it as a SARIF 2.1.0 log or a
 Code Climate report for GitLab Code Quality (`gitlab` and `codeclimate` are
 the same). `--format metrics` (v1.5.0+) writes the score and counts as a
 GitLab metrics report instead. Use a format only if the pinned gooze's

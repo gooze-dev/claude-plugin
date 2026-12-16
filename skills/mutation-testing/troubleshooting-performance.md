@@ -74,10 +74,16 @@ for each) and time on the cores left free.
 ## Slow tests
 
 Every mutant reruns the package's whole test suite, so a 2-second suite times
-300 mutants is 10 minutes on one worker. Work through these in order; each
-says how to check it helped before you suggest it.
+300 mutants is 10 minutes on one worker. gooze v1.9.0+ ends a run with where
+the time went, e.g. `Time: 0.39s, testing mutants 0.32s: 0.02s of tests per
+mutant; slowest package . (0.26s of tests), slowest mutant calc.go:10
+(0.022s)`, and `gooze report view --slowest 10` lists the slowest mutants:
+start from those. Work through these in order; each says how to check it
+helped before you suggest it.
 
-1. **Run in parallel**: `-p $(nproc)` (`run.parallel` in `gooze.yaml`).
+1. **Run in parallel**: `-p $(nproc)` (`run.parallel` in `gooze.yaml`; v1.9.0+
+   defaults to `auto`, one worker per CPU Go may use, so check whether the
+   project caps it lower).
    Check: the same `gooze run` with a few hundred mutants finishes in roughly
    1/N of the time. Above the core count it only adds contention, and tests
    that share files or ports between workers may start failing; if they do,
@@ -87,13 +93,21 @@ says how to check it helped before you suggest it.
    `--coverage-profile coverage.out` so uncovered lines are skipped, or use a
    narrowed run (`--run`, `--diff`, see [SKILL.md](SKILL.md)). Check: the
    mutant count from `gooze run --estimate` with the same flags drops.
-3. **Keep the overlay workspace** (the default). `deep-copy` tests in a copy of
-   the project and is slower; it's needed only for the tests described in
+3. **Run only the covering tests** (v1.9.0+): `run.test_selection: covering`
+   runs, per mutant, only the tests that cover its line, instead of the
+   package's whole suite. Check: time the same `gooze run --no-cache` with
+   `GOOZE_RUN_TEST_SELECTION=covering` and compare the score: the statuses
+   should match. It assumes no test depends on state another test leaves
+   behind; if mutants survive that the default `package` kills, don't suggest
+   it.
+4. **Keep the overlay workspace** (the default). `deep-copy` tests in a copy of
+   the project and is slower (v1.9.0+ compiles a package's mutants once into
+   one test binary in `overlay` only); it's needed only for the tests described in
    [killing-survivors.md](killing-survivors.md#tests-that-dont-see-the-mutant).
    If `gooze.yaml` sets `run.workspace: deep-copy`, check whether it's still
    needed: run the same selection with `--workspace overlay` and compare the
    statuses. Suggest switching back only if every mutant ends the same way.
-4. **Speed up the suite itself**, since its cost is multiplied by the mutant
+5. **Speed up the suite itself**, since its cost is multiplied by the mutant
    count. Profile it:
 
    ```
@@ -120,13 +134,24 @@ says how to check it helped before you suggest it.
 
 A mutant ends as `timeout` when its tests run past `--mutation-timeout`
 (`run.mutation_timeout`, default 120 seconds), or, in v1.6.1+, when they go
-over `run.mutation_memory` or `run.mutation_disk` and gooze kills them. It is
-one of three things:
+over `run.mutation_memory` or `run.mutation_disk` and gooze kills them.
+
+Since v1.9.0 the timeout is derived per package: `run.timeout_factor`
+(default `10`) times the package's tests' time without any mutation (build
+included), times `run.parallel`, at least 30 seconds and at most
+`run.mutation_timeout`. A fast suite thus stops an infinite loop in seconds,
+and raising `run.mutation_timeout` changes nothing for it. A slow but
+finishing mutant is helped by a higher `run.timeout_factor`, not by
+`--mutation-timeout`; `0` turns the derivation off. Timeouts that come and go
+between runs on a loaded machine (CI) can be retried with
+`run.timeout_retries: 1`; a mutant that loops forever times out every time,
+so retries only cost time there. A timed-out mutant is one of three things:
 
 - **An infinite loop**: the mutant changed a loop condition so the loop never
   ends. Raising the timeout never helps; don't suggest it.
-- **A slow but finishing test**: raising the timeout helps, but the test is
-  worth speeding up anyway (see [Slow tests](#slow-tests)).
+- **A slow but finishing test**: raising the timeout (v1.9.0+:
+  `run.timeout_factor`) helps, but the test is worth speeding up anyway (see
+  [Slow tests](#slow-tests)).
 - **A mutant over a memory or disk limit** (v1.6.1+): the mutant allocates or
   writes without end, and gooze stopped it before the timeout. It is most
   often an infinite loop that was caught early, and raising the limit doesn't
@@ -204,7 +229,8 @@ builds its own overlay from the files on disk, so copy the project to a
 scratch directory, apply the fix there, run
 `gooze run --run '^Func$' ./internal/foo` in the copy, and check the mutant
 now ends as `killed`, not `timeout`. Suggest the fix with that result. Never
-raise `run.mutation_timeout` to make an infinite loop pass.
+raise `run.mutation_timeout` or `run.timeout_factor` to make an infinite loop
+pass.
 
 ## Slow, timing out or failing only in the pipeline
 
@@ -215,11 +241,20 @@ instead of guessing. The usual causes:
   16 GB. `-p` above the runner's cores, or several gooze jobs sharing one
   machine, makes tests slow enough to time out: those timeouts aren't real.
   Keep `-p` at or below the runner's cores, and with shards, `-p` times the
-  shards per machine.
+  shards per machine. (v1.9.0+ `auto` uses Go's `GOMAXPROCS`, which follows
+  the CPU affinity and a container's CPU limit, but not other jobs on the
+  same machine.) Derived timeouts (v1.9.0+) scale with the
+  baseline measured on the runner, so they track a slow runner better than a
+  fixed `--mutation-timeout`.
 - **Running as root.** In a `golang` container the job runs as root, so tests
   that rely on file permissions skip themselves, and the mutants they would
   kill survive only in CI. Run the job on the runner with
   `actions/setup-go` instead of in the container.
+- **Flaky tests.** A test that fails now and then makes a package exit 7 in
+  one job and pass in the next. With gooze v1.9.0+, `run.baseline_runs: 3`
+  runs each package's tests three times before its mutants and names a test
+  that fails in only some runs; report it to be fixed. `run.flaky: skip`
+  tests the mutants without it, at the cost of more survivors.
 - **The diff run covers more than the change.** See
   [SKILL.md](SKILL.md#narrowed-runs-one-function-some-mutagens-a-branchs-changes):
   editing a test file pulls its whole source file into `--diff`.
@@ -272,7 +307,9 @@ See the ci-setup skill for the workflow.
 When generation is slow (the `--estimate` timing above), profile gooze. It
 has no profiling flag, so build it from source with a throwaway hook. In a
 clone of gooze (`git clone https://github.com/gooze-dev/gooze`), add a file to
-package `main`, for example `zz_prof.go`:
+package `main`, for example `zz_prof.go`. This one fits v1.9.0, where the
+commands live in `internal/controller/cli` and `main.go` wires them; before,
+call `cmd.Execute()` from `gooze.dev/pkg/gooze/cmd` instead:
 
 ```go
 package main
@@ -281,7 +318,7 @@ import (
 	"os"
 	"runtime/pprof"
 
-	"gooze.dev/pkg/gooze/cmd"
+	"gooze.dev/pkg/gooze/internal/controller/cli"
 )
 
 // Throwaway CPU profiling hook: never commit this file.
@@ -292,10 +329,10 @@ func init() {
 	}
 	f, _ := os.Create(path)
 	_ = pprof.StartCPUProfile(f)
-	cmd.Execute()
+	code := cli.Execute(wire(cli.UI()))
 	pprof.StopCPUProfile()
 	f.Close()
-	os.Exit(0)
+	os.Exit(code)
 }
 ```
 
